@@ -1,0 +1,17 @@
+{
+  "transcript": "samples/q3_strategy.txt",
+  "meeting_date": "2026-06-25",
+  "roster": ["Priya", "Sam", "Jordan", "Alex", "Maya"],
+  "tasks": [
+    {"match": ["requirement"], "owner": "Sam", "due": "2026-06-25", "priority": "High"},
+    {"match": ["asset kit", "ui style", "design librar"], "owner": "Maya", "due": "2026-06-26", "priority": "High"},
+    {"match": ["stress test", "benchmark", "replica"], "owner": "Jordan", "due": "2026-07-02", "priority": "High"},
+    {"match": ["dashboard"], "owner": "Alex", "due": "2026-07-02", "priority": "Medium"},
+    {"match": ["analytic", "tracking framework"], "owner": null, "due": "any", "priority": "any"},
+    {"match": ["privacy", "compliance"], "owner": "any", "due": "2026-07-02", "priority": "any"},
+    {"match": ["banner", "promotional", "app store"], "owner": "Maya", "due": "2026-07-12", "priority": "Medium"},
+    {"match": ["jwt", "gateway", "token"], "owner": "Jordan", "due": "2026-06-26", "priority": "any"},
+    {"match": ["security assessment", "security audit", "cloud config"], "owner": "Jordan", "due": "2026-07-02", "priority": "any"},
+    {"match": ["service definition"], "owner": "Alex", "due": null, "priority": "any"}
+  ]
+}

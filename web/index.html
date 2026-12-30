@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Taskora</title>
+<style>
+  :root { color-scheme: light dark; --line: light-dark(#d9dce3, #343a46); --card: light-dark(#fff, #1b1f27); --soft: light-dark(#5a6372, #a0a8b8); --accent: light-dark(#1d5fd1, #7fb0ff); --warn: light-dark(#8a4b00, #ffc37a); }
+  * { box-sizing: border-box; }
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 0; background: light-dark(#f5f6f9, #12151b); color: light-dark(#1a1f2b, #eceff5); }
+  main { max-width: 1080px; margin: auto; padding: 24px 16px 64px; }
+  h1 { margin: 0; } .lead { margin: 4px 0 24px; color: var(--soft); }
+  form, li { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  .row { display: flex; flex-wrap: wrap; gap: 12px; } .row label { flex: 1 1 180px; }
+  label { display: block; font-size: 14px; color: var(--soft); }
+  input, textarea, select, button { font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px; }
+  option { color: #111; background: #fff; }
+  label input, textarea { width: 100%; margin-top: 4px; } textarea { min-height: 170px; resize: vertical; }
+  button { cursor: pointer; } button.main { background: #1d5fd1; border-color: #1d5fd1; color: #fff; } button:disabled { opacity: .55; cursor: wait; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .actions { margin-top: 12px; align-items: center; }
+  #message { min-height: 24px; margin: 14px 0; } .error { color: light-dark(#b3261e, #ff9d94); }
+  .head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+  ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+  li h3 { margin: 0 0 4px; font-size: 17px; overflow-wrap: anywhere; } li.done h3 { text-decoration: line-through; opacity: .65; }
+  .meta, blockquote { color: var(--soft); font-size: 14px; } blockquote { margin: 8px 0; padding-left: 10px; border-left: 3px solid var(--line); overflow-wrap: anywhere; }
+  .review { color: var(--warn); font-size: 14px; margin: 6px 0; } a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Taskora</h1>
+  <p class="lead">Paste a meeting transcript or upload a recording, and get tasks with owners and dates.</p>
+  <form id="form">
+    <div class="row">
+      <label>Meeting title <input name="title" value="Team meeting" required maxlength="200"></label>
+      <label>Meeting date <input name="meeting_date" type="date" required></label>
+      <label>People (optional, comma separated) <input name="roster" placeholder="Priya, Sam, Jordan"></label>
+    </div>
+    <label style="margin-top:12px">Transcript <textarea name="transcript" placeholder="Priya: Sam, can you finish the spec by Friday?"></textarea></label>
+    <label style="margin-top:12px">Or a recording (under 15 MB) <input name="file" type="file" accept="audio/*"></label>
+    <div class="row actions"><button class="main" type="submit">Find tasks</button></div>
+  </form>
+  <p id="message" role="status"></p>
+  <div class="head"><h2>Tasks</h2><a href="/api/tasks.csv">Download CSV</a></div>
+  <ul id="tasks"></ul>
+</main>
+<script>
+const $ = (s) => document.querySelector(s), form = $("#form"), list = $("#tasks");
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; return e; };
+let notionReady = false;
+const now = new Date(); form.meeting_date.value = new Date(now - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+
+function say(text, error) { $("#message").textContent = text; $("#message").className = error ? "error" : ""; }
+async function call(path, options) {
+  const res = await fetch(path, options), data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(Array.isArray(data.detail) ? data.detail.map((d) => `${d.loc.at(-1)}: ${d.msg}`).join(". ") : data.detail || "Request failed");
+  return data;
+}
+const send = (path, method, body) => call(path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const act = async (fn) => { try { await fn(); await refresh(); } catch (e) { say(e.message, true); } };
+
+function card(t) {
+  const li = el("li", "", t.status === "Done" ? "done" : "");
+  li.append(el("h3", t.task));
+  li.append(el("div", `${t.owner || "No owner"} · ${t.due_date ? "due " + t.due_date : "no date"} · ${t.priority} priority · ${t.meeting}`, "meta"));
+  li.append(el("blockquote", t.quote));
+  if (t.needs_review.length) li.append(el("p", "Check this: " + t.needs_review.join("; "), "review"));
+  const row = el("div", "", "row");
+  const status = el("select"); status.setAttribute("aria-label", "Status");
+  ["Pending", "In progress", "Done"].forEach((s) => status.add(new Option(s, s, false, s === t.status)));
+  status.onchange = () => act(() => send(`/api/tasks/${t.id}`, "PATCH", { status: status.value }));
+  row.append(status);
+  const owner = el("button", "Change owner");
+  owner.onclick = () => { const name = prompt("Owner", t.owner || ""); if (name !== null) act(() => send(`/api/tasks/${t.id}`, "PATCH", { owner: name.trim() || null })); };
+  row.append(owner);
+  if (t.needs_review.length) { const ok = el("button", "Mark as checked"); ok.onclick = () => act(() => send(`/api/tasks/${t.id}`, "PATCH", { reviewed: true })); row.append(ok); }
+  if (t.notion_url && t.notion_url.startsWith("https://")) { const a = el("a", "Open in Notion"); a.href = t.notion_url; row.append(a); }
+  else if (notionReady) { const n = el("button", "Send to Notion"); n.onclick = () => { n.disabled = true; act(() => send(`/api/tasks/${t.id}/notion`, "POST", {})); }; row.append(n); }
+  li.append(row);
+  return li;
+}
+async function refresh() {
+  const tasks = await call("/api/tasks");
+  list.replaceChildren(...(tasks.length ? tasks.map(card) : [el("li", "No tasks yet.")]));
+}
+form.onsubmit = async (e) => {
+  e.preventDefault();
+  const button = form.querySelector("button"), file = form.file.files[0];
+  button.disabled = true; say("Reading the meeting. This can take up to a minute.");
+  try {
+    let r;
+    if (file) {
+      const body = new FormData(); body.append("file", file); body.append("title", form.title.value); body.append("meeting_date", form.meeting_date.value);
+      r = await call("/api/meetings/audio", { method: "POST", body });
+      form.transcript.value = r.transcript;
+    } else {
+      r = await send("/api/meetings", "POST", { title: form.title.value, meeting_date: form.meeting_date.value, transcript: form.transcript.value,
+        roster: form.roster.value.split(",").map((s) => s.trim()).filter(Boolean) });
+    }
+    say(`Added ${r.tasks.length} task${r.tasks.length === 1 ? "" : "s"}.` + (r.already_tracked.length ? ` Skipped ${r.already_tracked.length} already on your list.` : ""));
+    form.file.value = ""; await refresh();
+  } catch (err) { say(err.message, true); }
+  button.disabled = false;
+};
+call("/api/health").then((h) => { notionReady = h.notion_ready; if (!h.ai_ready) say("Add GEMINI_API_KEY to .env and restart to process meetings.", true); return refresh(); }).catch((e) => say(e.message, true));
+</script>
+</body>
+</html>

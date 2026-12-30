@@ -1,329 +1,80 @@
-# Taskora – Meeting-to-Execution AI Agent
-
-> Transform meeting conversations into actionable tasks, assign ownership, prioritize work, and track execution automatically.
+# Taskora: meeting transcripts to tracked tasks
 
 ![Taskora Banner](assets/banner.png)
 
-## Problem Statement - 
+Taskora reads a meeting transcript or recording and produces tasks with an owner, a due date, a priority and the exact words that prove each one was agreed.
 
-Teams spend hours in meetings, but action items often get lost in notes, chats, and memory.
+It began as a Kaggle competition notebook by [B K Harshith Kumar](https://github.com/harshithKumar12) and [Shreyansh Agrawal](https://github.com/shreyansh1756-lgtm). The original is kept in [`taskora.ipynb`](taskora.ipynb). The app in `taskora/` is a later rebuild, written with heavy AI assistance (Claude).
 
-Common challenges:
-
-- Important tasks are forgotten
-- No clear ownership
-- Deadlines are not tracked
-- Duplicate work happens across teams
-- Meeting notes rarely translate into execution
-
-Taskora bridges the gap between **discussion and execution** by converting meeting transcripts into structured, actionable tasks.
-
----
-
-## Solution - 
-
-Taskora is an AI-powered Meeting-to-Execution Agent that automatically:
-
-- Processes meeting transcripts
-
-- Extracts action items
-
-- Identifies task owners
-
-- Assigns priorities
-
-- Detects deadlines
-
-- Removes duplicate tasks
-
-- Generates an execution-ready task dashboard
-
-Instead of manually reviewing meeting notes, teams instantly receive a structured action plan.
-
----
-
-## Architecture - 
+## How it works
 
 ```text
-Meeting Transcript
-        │
-        ▼
-┌──────────────────────┐
-│ Transcription Agent  │
-└──────────────────────┘
-        │
-        ▼
-┌──────────────────────┐
-│ Action Extraction    │
-│ Agent (Gemini)       │
-└──────────────────────┘
-        │
-        ▼
-┌──────────────────────┐
-│ Owner Assignment     │
-│ Agent                │
-└──────────────────────┘
-        │
-        ▼
-┌──────────────────────┐
-│ Priority & Deadline  │
-│ Detection            │
-└──────────────────────┘
-        │
-        ▼
-┌──────────────────────┐
-│ Duplicate Detection  │
-└──────────────────────┘
-        │
-        ▼
-┌──────────────────────┐
-│ Task Creation Agent  │
-└──────────────────────┘
-        │
-        ▼
-Execution Dashboard
+transcript, or audio transcribed by Gemini
+      |
+1. Extractor agent   finds commitments and copies the quote for each
+2. Planner agent     decides owner, deadline wording and priority
+3. Reviewer agent    re-reads the transcript, merges repeats, fixes mistakes
+      |
+4. Checks in code    quote is real? owner is in the roster? wording -> date, repeats
+      |
+SQLite  ->  web page, API, CSV, Notion
 ```
 
----
+The three agents are Gemini agents joined in a [Google ADK](https://adk.dev/) `Workflow`. Each answers in a fixed schema and passes its result on through session state.
 
-## AI Agents - 
+Step 4 is ordinary code on purpose. Models are unreliable at date arithmetic and can invent names or quotes, so anything that fails a check is marked for a person to review instead of being trusted.
 
-### 1 Transcription Agent -
+## Run it
 
-Responsible for:
+Needs Python 3.11+ and a [Gemini API key](https://aistudio.google.com/apikey).
 
-- Cleaning transcript data
-- Speaker identification
-- Structuring conversations
-
----
-
-### 2️ Action Extraction Agent - 
-
-Uses Gemini to identify:
-
-- Tasks
-- Deliverables
-- Follow-ups
-- Commitments made during meetings
-
-Example:
-
-**Input**
-
-```text
-Rahul will prepare deployment documentation by Friday.
+```bash
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+cp .env.example .env             # then add GEMINI_API_KEY
+python -m taskora
 ```
 
-**Output**
+Open http://localhost:8000 and paste in `samples/q3_strategy.txt` with the date 25 June 2026. API docs are at `/docs`.
 
-```json
-{
-  "task": "Prepare deployment documentation"
-}
+With Docker: `docker build -t taskora . && docker run -p 127.0.0.1:8000:8000 --env-file .env -v taskora:/data taskora`
+
+## API
+
+| Method | Path | What it does |
+|---|---|---|
+| POST | `/api/meetings` | Process a transcript |
+| POST | `/api/meetings/audio` | Transcribe a recording (under 15 MB), then process it |
+| GET | `/api/tasks` | List tasks |
+| PATCH | `/api/tasks/{id}` | Edit a task or its status |
+| POST | `/api/tasks/{id}/notion` | Create the task in Notion |
+| GET | `/api/tasks.csv` | Export |
+| GET | `/api/health` | Shows whether Gemini and Notion are set up |
+
+For Notion, set `NOTION_TOKEN` and `NOTION_DATA_SOURCE_ID`. The data source needs these properties: `Name` (title), `Owner` and `Source quote` (text), `Priority` and `Status` (select), `Due` (date).
+
+## Tests and evaluation
+
+```bash
+pip install -r requirements-dev.txt
+pytest                      # no key needed: a scripted model replaces Gemini
+python -m eval.run_eval     # scores the live agents on the sample meeting, needs a key
 ```
 
----
+The tests cover the workflow, the checks, the API and the Notion request. They don't measure how good Gemini's answers are; the evaluation does that, on one meeting so far. **Live scores have not been recorded yet.**
 
-### 3️ Owner Assignment Agent - 
+### What the rebuild fixes
 
-Determines:
+On the sample meeting, the notebook's saved output shows:
 
-- Responsible stakeholder
-- Team member ownership
+- Maya's task ("deliver the asset kits to Alex") was given to Alex, because owners were found by searching for a name.
+- The marketing banner task appeared twice.
+- Every task was "Medium", including one called a "massive launch blocker".
+- Only the extraction step called Gemini. The other agents were defined but never run, and the Notion sync printed a success message without contacting Notion.
 
-Example:
+## Known limitations
 
-```json
-{
-  "owner": "Rahul"
-}
-```
-
----
-
-### 4️ Priority Detection Agent -
-
-Classifies tasks into:
-
-- High
-- Medium
-- Low
-
-Based on urgency indicators and task context.
-
----
-
-### 5️ Deadline Detection Agent - 
-
-Extracts timeline information:
-
-```text
-Tomorrow
-Friday
-Next Week
-End of Day
-```
-
-and converts them into structured deadlines.
-
----
-
-### 6️ Duplicate Detection Agent - 
-
-Prevents repeated work by identifying similar action items before task creation.
-
----
-
-## Tech Stack - 
-
-| Category | Technology |
-|-----------|------------|
-| LLM | Gemini |
-| Framework | Python |
-| Agent Architecture | Google ADK Inspired |
-| Data Models | Dataclasses |
-| Logging | Custom Pipeline Logger |
-| Output | JSON / Dashboard Ready |
-| Environment | Jupyter Notebook |
-
----
-
-## Workflow -
-
-```text
-Meeting Ends
-      │
-      ▼
-Transcript Uploaded
-      │
-      ▼
-Taskora Processes Transcript
-      │
-      ▼
-Tasks Extracted
-      │
-      ▼
-Owners Assigned
-      │
-      ▼
-Deadlines Identified
-      │
-      ▼
-Duplicates Removed
-      │
-      ▼
-Execution Dashboard Generated
-```
-
----
-
-## 📊 Example Output - 
-
-```json
-[
-  {
-    "task": "Prepare deployment documentation",
-    "owner": "Rahul",
-    "priority": "High",
-    "deadline": "Friday",
-    "status": "Pending"
-  },
-  {
-    "task": "Finalize API testing",
-    "owner": "Ananya",
-    "priority": "Medium",
-    "deadline": "Next Week",
-    "status": "Pending"
-  }
-]
-```
-
----
-
-## Key Features - 
-
-### Automated Action Item Extraction
-
-No manual note-taking required.
-
-### Ownership Tracking
-
-Every task gets a responsible owner.
-
-### Priority Classification
-
-Teams know what matters most.
-
-### Deadline Detection
-
-Ensures accountability.
-
-### Duplicate Prevention
-
-Reduces redundant work.
-
-### Structured Execution Pipeline
-
-Converts conversations into measurable outcomes.
-
----
-
-## Demo Scenario - 
-
-### Meeting Discussion
-
-```text
-John will finish authentication APIs by Friday.
-
-Sarah will prepare release notes.
-
-The deployment checklist must be finalized before launch.
-```
-
-### Taskora Output - 
-
-| Task | Owner | Priority | Deadline |
-|--------|--------|--------|--------|
-| Finish Authentication APIs | John | High | Friday |
-| Prepare Release Notes | Sarah | Medium | Not Specified |
-| Finalize Deployment Checklist | Unassigned | High | Before Launch |
-
----
-
-## Future Enhancements - 
-
-- Jira Integration
-- Notion Integration
-- Slack Notifications
-- Email Follow-Ups
-- Calendar Sync
-- Voice Meeting Ingestion
-- Embedding-based Duplicate Detection
-- Multi-Agent Collaboration using ADK
-- Real-Time Meeting Monitoring
-
----
-
-## Hackathon Impact - 
-
-### Time Saved
-
-Reduce manual meeting follow-up effort by **80%+**
-
-### Improved Accountability
-
-Every task receives ownership and tracking.
-
-### Faster Execution
-
-Move directly from discussion to execution.
-
-### Better Team Coordination
-
-Ensure no action item gets lost after meetings.
-
----
-
-**Taskora**
-*From Meeting Notes to Execution.*
+- There is no login, so run it on your own machine or behind your own access control. Transcripts are stored unencrypted in SQLite and sent to Gemini.
+- Repeats across meetings are matched by shared words, so very different wording can slip through.
+- "Next week" is read as seven days after the meeting.
